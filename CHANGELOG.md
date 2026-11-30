@@ -5,6 +5,7 @@
 - Portable owner-scoped HTTPS gateway for an existing private RFB Unix socket.
 - Five-minute single-use links; thirty-minute sessions; live revocation.
 - Private Telegram delivery, pinned noVNC assets, optional Cloudflare tunnel.
+- Optional private Discord DM delivery, alone or together with Telegram. Existing Telegram configs keep working.
 - Added fingerprint-pinned `browser-ca` check/import command; dry-run by default.
 - Added egress allowlist, Chromium NSS certificate trust, container and browser restart troubleshooting.
 - Allow-all domain policy is an explicit operator opt-in, never applied by the package.

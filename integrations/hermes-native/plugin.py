@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 TOOL_DESCRIPTIONS = {
-    'open': 'Send the owner a private Computer View button in Telegram. Never returns the link.',
+    'open': 'Send the owner a private Computer View button in their configured Telegram or Discord DM. Never returns the link.',
     'status': 'Read private Computer View control status.',
     'revoke': 'Revoke all Computer View links and sessions for this owner.',
     'handoff': 'Request user takeover of Computer View.',

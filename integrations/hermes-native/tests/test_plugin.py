@@ -344,7 +344,7 @@ def test_manifest_identifies_tools_and_discloses_actual_risks_without_fake_capab
     assert 'repository' not in manifest and 'homepage' not in manifest
     assert set(manifest['provides_tools']) == {'computer_view_' + action for action in
                                               ('open', 'status', 'revoke', 'handoff', 'observe')}
-    for disclosure in ['api.telegram.org', 'plugin-data/computer-view', 'noVNC', 'process', 'local']:
+    for disclosure in ['api.telegram.org', 'discord.com', 'plugin-data/computer-view', 'noVNC', 'process', 'local']:
         assert disclosure in manifest['description']
 
 
@@ -458,6 +458,189 @@ def test_native_cli_forwards_to_existing_parser_without_rebuilding_it(monkeypatc
     setup(parser)
     assert handler(parser.parse_args(argv)) == 17
     assert calls == [expected]
+
+
+@pytest.fixture
+def discord_runtime(tmp_path):
+    plugin = load_plugin()
+    module = __import__(plugin.__name__ + '.computer_view.plugin_runtime', fromlist=['Runtime'])
+    ctx = PublicContext()
+    identity = {'HERMES_SESSION_PLATFORM': 'discord', 'HERMES_SESSION_PROFILE': 'default',
+                'HERMES_SESSION_USER_ID': '111', 'HERMES_SESSION_CHAT_ID': '222',
+                'HERMES_SESSION_CHAT_TYPE': 'dm'}
+    settings = SimpleNamespace(owner_id='12345', profile='default', owner_uid=os.getuid(),
+                               origin='https://viewer.example.test', discord_owner_id='111',
+                               delivery=('telegram', 'discord'))
+    calls = []
+
+    def discord(token, path, payload):
+        calls.append((token, path, payload))
+        if path == '/users/@me/channels':
+            return {'id': '222', 'type': 1, 'recipients': [{'id': '111'}]}
+        return {'id': '333', 'channel_id': '222', 'components': payload['components']}
+
+    obj = module.Runtime(ctx, data_dir=lambda: tmp_path, settings_load=lambda path: settings,
+                         read=identity.get, secret=lambda key: 'secret-bot-token', discord=discord)
+    obj.execution_mode = lambda: 'in_process'
+    return obj, identity, calls, tmp_path, settings
+
+
+def test_discord_open_delivers_link_button_without_returning_bearer(discord_runtime):
+    import sqlite3
+    obj, identity, calls, path, settings = discord_runtime
+    result = obj.call('open', {})
+    assert json.loads(result) == {'ok': True, 'status': 'delivered', 'message_id': '333'}
+    assert [item[1] for item in calls] == ['/users/@me/channels', '/channels/222/messages']
+    assert calls[0][2] == {'recipient_id': '111'}
+    payload = calls[1][2]
+    button = payload['components'][0]['components'][0]
+    assert button['type'] == 2 and button['style'] == 5
+    assert button['url'].startswith('https://viewer.example.test/#token=')
+    assert button['url'] not in payload['content'] and payload['flags'] == 4
+    token = button['url'].split('#token=')[1]
+    assert token not in result and 'secret-bot-token' not in result and 'viewer.example.test' not in result
+    with sqlite3.connect(path / 'access.sqlite3') as db:
+        assert db.execute('SELECT owner FROM links').fetchone()[0] == settings.owner_id
+
+
+@pytest.mark.parametrize('change', [
+    {'HERMES_SESSION_USER_ID': '999'}, {'HERMES_SESSION_CHAT_TYPE': 'group'},
+    {'HERMES_SESSION_CHAT_TYPE': 'channel'}, {'HERMES_SESSION_CHAT_TYPE': 'thread'},
+    {'HERMES_SESSION_THREAD_ID': '7'}, {'HERMES_SESSION_SCOPE_ID': 'guild-1'},
+    {'HERMES_SESSION_PARENT_CHAT_ID': 'parent'}, {'HERMES_SESSION_PLATFORM': 'telegram'},
+])
+def test_discord_guild_group_and_wrong_user_never_call_the_api(discord_runtime, change):
+    obj, identity, calls, path, settings = discord_runtime
+    identity.update(change)
+    result = json.loads(obj.call('open', {}))
+    assert result == {'ok': False, 'error': 'owner_private_session_required'}
+    assert calls == [] and not (path / 'access.sqlite3').exists()
+
+
+@pytest.mark.parametrize('channel', [
+    None, [], {}, {'id': '222', 'type': 3, 'recipients': [{'id': '111'}]},
+    {'id': '222', 'type': True, 'recipients': [{'id': '111'}]},
+    {'id': '222', 'type': '1', 'recipients': [{'id': '111'}]},
+    {'id': '222', 'type': 1, 'recipients': [{'id': '999'}]},
+    {'id': '222', 'type': 1, 'recipients': [{'id': '111'}, {'id': '999'}]},
+    {'id': 222, 'type': 1, 'recipients': [{'id': '111'}]},
+])
+def test_discord_channel_must_be_private_dm_before_mint(discord_runtime, channel):
+    obj, identity, calls, path, settings = discord_runtime
+    obj.discord = lambda *args: channel
+    result = obj.call('open', {})
+    assert json.loads(result)['ok'] is False
+    assert 'secret-bot-token' not in result
+    assert not (path / 'access.sqlite3').exists()
+
+
+def test_discord_session_channel_must_match_opened_dm(discord_runtime):
+    obj, identity, calls, path, settings = discord_runtime
+
+    def discord(token, path, payload):
+        return {'id': '999', 'type': 1, 'recipients': [{'id': '111'}]}
+
+    obj.discord = discord
+    assert json.loads(obj.call('open', {}))['ok'] is False
+    assert not (path / 'access.sqlite3').exists()
+
+
+def test_missing_discord_token_is_redacted(discord_runtime):
+    obj, identity, calls, path, settings = discord_runtime
+    obj.secret = lambda key: None if key == 'DISCORD_BOT_TOKEN' else 'secret-bot-token'
+    result = obj.call('open', {})
+    assert json.loads(result) == {'ok': False, 'error': 'computer_view_unavailable'}
+    assert 'DISCORD_BOT_TOKEN' not in result and calls == []
+
+
+def test_discord_http_errors_never_return_or_log_secrets_or_bearers(discord_runtime, caplog):
+    obj, identity, calls, path, settings = discord_runtime
+    leaked = []
+
+    def broken(token, path, payload):
+        if path == '/users/@me/channels':
+            return {'id': '222', 'type': 1, 'recipients': [{'id': '111'}]}
+        link = payload['components'][0]['components'][0]['url']
+        leaked.extend([token, link, link.split('#token=')[1]])
+        raise OSError('https://discord.com/api/v10' + path + ' Bot ' + token + ' ' + link)
+
+    obj.discord = broken
+    result = obj.call('open', {})
+    assert json.loads(result)['ok'] is False
+    for value in leaked:
+        assert value not in result and value not in caplog.text
+    import sqlite3
+    with sqlite3.connect(path / 'access.sqlite3') as db:
+        assert db.execute('SELECT count(*) FROM links').fetchone()[0] == 0
+
+
+def test_discord_transport_posts_fixed_https_without_token_in_url(monkeypatch):
+    plugin = load_plugin()
+    module = __import__(plugin.__name__ + '.computer_view.plugin_runtime', fromlist=['discord_request'])
+    observed = []
+
+    class Reply:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, limit):
+            assert limit == 65537
+            return b'{"id":"222","type":1,"recipients":[{"id":"111"}]}'
+
+    class Opener:
+        def open(self, request, timeout):
+            observed.append(request)
+            assert timeout == 15
+            return Reply()
+
+    monkeypatch.setattr(module, 'build_opener', lambda *handlers: Opener())
+    result = module.discord_request('secret-bot-token', '/users/@me/channels', {'recipient_id': '111'})
+    assert result['id'] == '222'
+    assert observed[0].full_url == 'https://discord.com/api/v10/users/@me/channels'
+    assert 'secret-bot-token' not in observed[0].full_url
+    assert observed[0].get_header('Authorization') == 'Bot secret-bot-token'
+    assert observed[0].method == 'POST'
+    assert json.loads(observed[0].data) == {'recipient_id': '111'}
+
+
+def test_telegram_delivery_remains_available_when_discord_is_also_configured(discord_runtime):
+    obj, identity, calls, path, settings = discord_runtime
+    identity.clear()
+    identity.update({'HERMES_SESSION_PLATFORM': 'telegram', 'HERMES_SESSION_PROFILE': 'default',
+                     'HERMES_SESSION_USER_ID': '12345', 'HERMES_SESSION_CHAT_ID': '12345',
+                     'HERMES_SESSION_CHAT_TYPE': 'dm'})
+    telegram_calls = []
+
+    def telegram(token, method, payload):
+        telegram_calls.append((token, method, payload))
+        if method == 'getChat':
+            return {'ok': True, 'result': {'id': 12345, 'type': 'private'}}
+        return {'ok': True, 'result': {'message_id': 9, 'chat': {'id': 12345, 'type': 'private'}}}
+
+    obj.telegram = telegram
+    assert json.loads(obj.call('open', {})) == {'ok': True, 'status': 'delivered', 'message_id': 9}
+    assert calls == []
+    assert [item[1] for item in telegram_calls] == ['getChat', 'sendMessage']
+    settings.delivery = ('discord',)
+    identity.update({'HERMES_SESSION_USER_ID': '12345', 'HERMES_SESSION_CHAT_ID': '12345'})
+    assert json.loads(obj.call('open', {})) == {'ok': False, 'error': 'owner_private_session_required'}
+
+
+def test_discord_transport_hides_http_failures(monkeypatch):
+    plugin = load_plugin()
+    module = __import__(plugin.__name__ + '.computer_view.plugin_runtime', fromlist=['discord_request'])
+
+    class Opener:
+        def open(self, request, timeout):
+            raise OSError('Bot secret-bot-token https://viewer.example.test/#token=bearer')
+
+    monkeypatch.setattr(module, 'build_opener', lambda *handlers: Opener())
+    with pytest.raises(ValueError, match='Discord request failed') as raised:
+        module.discord_request('secret-bot-token', '/channels/222/messages', {'content': 'hello'})
+    assert 'secret-bot-token' not in str(raised.value) and 'bearer' not in str(raised.value)
 
 
 @pytest.mark.parametrize('stage', ['getChat', 'sendMessage'])

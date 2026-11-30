@@ -32,11 +32,11 @@ This checklist is not evidence that an item has passed. Record commands, timesta
 ## Demo storyboard (target ~75 seconds)
 
 1. Show a real safe browser task and the choice requiring human judgment.
-2. Ask for Computer View in the owner's private Telegram chat.
+2. Ask for Computer View in the owner's private Telegram chat or private Discord DM.
 3. Open the actual one-time link on a real phone.
 4. Show watch mode; demonstrate that input is disabled before takeover.
 5. Take control and make the decision; show supported agent input being refused.
-6. Hand back. Ask Hermes to continue in Telegram; show its fresh observation and actual task completion. Do not imply that UI handback automatically starts a new agent turn.
+6. Hand back. Ask Hermes to continue in that same private chat; show its fresh observation and actual task completion. Do not imply that UI handback automatically starts a new agent turn.
 7. Revoke access and show the open viewer disconnecting.
 
 Never display secret links in a published recording. Frame or redact the entry link and any bot tokens, cookies, owner IDs, private desktop content, or credentials. Show the product, not credential entry or a CAPTCHA workaround.

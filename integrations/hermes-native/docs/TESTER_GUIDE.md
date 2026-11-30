@@ -4,7 +4,7 @@ This is an invitation and recording template, not completed user feedback. Autom
 
 ## Who should try it
 
-Two independent people with Linux, Hermes 0.22.6+, a dedicated same-user Hermes Xvnc desktop, and their own private Telegram bot chat. Start in a disposable Hermes profile. Do not use production credentials or share a personal desktop during the test.
+Two independent people with Linux, Hermes 0.22.6+, a dedicated same-user Hermes Xvnc desktop, and their own private Telegram bot chat or private Discord bot DM. Start in a disposable Hermes profile. Do not use production credentials or share a personal desktop during the test.
 
 Give testers the source release, README.md, and SECURITY.md. Do not guide them through the first attempt; record where the instructions fail them. Never send them the maintainer's runtime directory, tokens, or viewer links.
 
@@ -14,7 +14,7 @@ Give testers the source release, README.md, and SECURITY.md. Do not guide them t
 2. Install the source and run native Plugin Doctor and catalog validation.
 3. Provision your own owner ID, profile, dedicated Unix RFB socket, noVNC assets, and HTTPS viewer origin.
 4. Start the private gateway with your own HTTPS proxy/tunnel. Record any setup step that needed undocumented knowledge.
-5. Ask your agent for Computer View in your private Telegram DM.
+5. Ask your agent for Computer View in your private Telegram DM or private Discord DM.
 6. Open the entry button on a real phone. Observe whether the confirmation and first desktop frame are understandable.
 7. Verify watching cannot type or click. Take control, make a harmless choice, and hand back.
 8. Tell Hermes to continue. Check that a fresh observation is delivered before it acts again. Handback alone does not start a new agent turn.
