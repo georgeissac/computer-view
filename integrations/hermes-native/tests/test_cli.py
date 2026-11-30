@@ -75,6 +75,36 @@ def test_doctor_requires_assets_owned_unix_rfb_and_profile(tmp_path, monkeypatch
         assert main(['--data-dir', str(root), 'doctor']) == 1
 
 
+def test_setup_selects_telegram_discord_or_both_without_storing_tokens(tmp_path, capsys):
+    from computer_view.cli import main
+    from computer_view.config import Settings
+    legacy = tmp_path / 'legacy'
+    assert main(setup_args(legacy)) == 0
+    loaded = Settings.load(legacy / 'settings.json')
+    assert loaded.delivery == ('telegram',) and loaded.discord_owner_id == ''
+    text = (legacy / 'settings.json').read_text()
+    assert 'DISCORD_BOT_TOKEN' not in text and 'TELEGRAM_BOT_TOKEN' not in text
+    both = tmp_path / 'both'
+    assert main(setup_args(both) + ['--discord-owner-id', '99887766', '--delivery', 'both']) == 0
+    loaded = Settings.load(both / 'settings.json')
+    assert loaded.owner_id == '123' and loaded.discord_owner_id == '99887766'
+    assert loaded.delivery == ('telegram', 'discord')
+    discord_only = tmp_path / 'discord'
+    assert main(setup_args(discord_only) + ['--delivery', 'discord']) == 0
+    loaded = Settings.load(discord_only / 'settings.json')
+    assert loaded.delivery == ('discord',) and loaded.discord_owner_id == '123'
+    rejected = tmp_path / 'rejected'
+    assert main(setup_args(rejected) + ['--discord-owner-id', '5', '--delivery', 'telegram']) == 1
+    assert not (rejected / 'settings.json').exists()
+    (discord_only / 'novnc/core').mkdir(parents=True)
+    (discord_only / 'novnc/core/rfb.js').write_text('// source')
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind(str(discord_only / 'rfb.sock'))
+        capsys.readouterr()
+        assert main(['--data-dir', str(discord_only), 'doctor']) == 0
+        assert 'Delivery: discord' in capsys.readouterr().out
+
+
 def test_assets_command_explicitly_calls_pinned_installer(tmp_path, monkeypatch):
     from computer_view.cli import main
     from computer_view import assets

@@ -39,6 +39,9 @@ def parser():
     setup = commands.add_parser('setup', help='Create private profile settings; never start services')
     for option in ('owner-id', 'profile', 'origin', 'rfb-socket', 'novnc-dir'):
         setup.add_argument('--' + option, required=True)
+    setup.add_argument('--discord-owner-id', default='',
+                       help='Discord user id for delivery=both; discord-only uses --owner-id')
+    setup.add_argument('--delivery', default='', help='telegram, discord, or both; default is telegram')
     setup.add_argument('--force', action='store_true', help='Replace settings, not control state')
     commands.add_parser('status', help='Show control status without credentials')
     commands.add_parser('serve', help='Foreground private Unix HTTP service; no TCP listener')
@@ -78,6 +81,10 @@ def doctor(settings):
     core = settings.novnc_dir / 'core/rfb.js'
     if any(p.is_symlink() for p in (core, *core.parents)) or not core.is_file():
         raise ValueError('Missing or unsafe noVNC core/rfb.js; run assets explicitly')
+    if not settings.delivery:
+        raise ValueError('Configure telegram, discord, or both')
+    if 'discord' in settings.delivery and not settings.discord_owner_id:
+        raise ValueError('Discord delivery requires a Discord owner id')
 
 
 @contextmanager
@@ -154,9 +161,21 @@ def main(argv=None):
                 args.data_dir.chmod(0o700)
         root = private_dir(args.data_dir, create=args.command == 'setup')
         if args.command == 'setup':
-            settings = Settings.from_dict(dict(owner_id=args.owner_id, profile=args.profile,
-                owner_uid=os.getuid(), origin=args.origin, rfb_socket=args.rfb_socket,
-                novnc_dir=args.novnc_dir))
+            if args.delivery:
+                choice = args.delivery.strip().lower()
+                requested = ['telegram', 'discord'] if choice == 'both' else [
+                    item.strip().lower() for item in choice.split(',') if item.strip()]
+            elif args.discord_owner_id:
+                requested = ['telegram', 'discord']
+            else:
+                requested = ['telegram']
+            discord_owner_id = args.discord_owner_id
+            if requested == ['discord'] and not discord_owner_id:
+                discord_owner_id = args.owner_id
+            settings = Settings.from_dict(dict(
+                owner_id=args.owner_id, profile=args.profile, owner_uid=os.getuid(), origin=args.origin,
+                rfb_socket=args.rfb_socket, novnc_dir=args.novnc_dir, discord_owner_id=discord_owner_id,
+                delivery=requested))
             target = root / 'settings.json'
             if target.is_symlink():
                 raise ValueError('Symlink settings refused')
@@ -186,7 +205,9 @@ def main(argv=None):
                 asyncio.run(serve(root, settings))
             elif args.command == 'doctor':
                 doctor(settings)
-                print('Local checks passed. HTTPS proxy/tunnel must be configured separately; not tested.')
+                names = ', '.join(settings.delivery)
+                print('Local checks passed. Delivery: ' + names +
+                      '. HTTPS proxy/tunnel must be configured separately; not tested.')
             elif args.command == 'assets':
                 from .assets import install_novnc
                 print(install_novnc(settings.novnc_dir))

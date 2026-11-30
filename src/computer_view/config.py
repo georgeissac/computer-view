@@ -58,11 +58,14 @@ class Config:
     owner_uid: int
     telegram_user_id: str = ''
     telegram_token_env: str = 'TELEGRAM_BOT_TOKEN'
+    discord_user_id: str = ''
+    discord_token_env: str = 'DISCORD_BOT_TOKEN'
     profile: str = 'default'
 
     @property
     def owner(self) -> dict:
-        return {'unix_uid': self.owner_uid, 'telegram_id': self.telegram_user_id, 'profile': self.profile}
+        return {'unix_uid': self.owner_uid, 'telegram_id': self.telegram_user_id,
+                'discord_id': self.discord_user_id, 'profile': self.profile}
 
     def origin(self) -> str:
         saved = self.state_dir / 'public-url.txt'
@@ -76,10 +79,13 @@ class Config:
 
     @classmethod
     def create(cls, path, *, rfb_socket, novnc_dir, state_dir, public_origin=None,
-               telegram_user_id='', profile='default'):
+               telegram_user_id='', discord_user_id='', profile='default'):
         path = user_path(path)
         if public_origin:
             public_origin = validate_origin(public_origin)
+        discord_user_id = str(discord_user_id)
+        if discord_user_id and not re.fullmatch(r'[1-9][0-9]{0,19}', discord_user_id):
+            raise ValueError('Invalid Discord owner id')
         private_directory(path.parent)
         state_dir = private_directory(user_path(state_dir))
         values = {
@@ -87,6 +93,7 @@ class Config:
             'novnc_dir': str(user_path(novnc_dir)), 'http_socket': str(state_dir / 'http.sock'),
             'public_origin': public_origin or '', 'owner_uid': os.getuid(),
             'telegram_user_id': str(telegram_user_id), 'telegram_token_env': 'TELEGRAM_BOT_TOKEN',
+            'discord_user_id': discord_user_id, 'discord_token_env': 'DISCORD_BOT_TOKEN',
             'profile': profile,
         }
         text = '# Computer View configuration; secrets belong in the environment.\n'
@@ -103,7 +110,8 @@ class Config:
             raise PermissionError('Config must be an owner-controlled regular file')
         values = tomllib.loads(path.read_text())
         allowed = {'state_dir', 'rfb_socket', 'novnc_dir', 'http_socket', 'public_origin',
-                   'owner_uid', 'telegram_user_id', 'telegram_token_env', 'profile'}
+                   'owner_uid', 'telegram_user_id', 'telegram_token_env', 'discord_user_id',
+                   'discord_token_env', 'profile'}
         if set(values) - allowed:
             raise ValueError('Unknown configuration keys: ' + ', '.join(sorted(set(values) - allowed)))
         if values['owner_uid'] != os.getuid():
@@ -111,11 +119,16 @@ class Config:
         origin = values.get('public_origin') or None
         if origin:
             origin = validate_origin(origin)
+        discord_user_id = str(values.get('discord_user_id', ''))
+        if discord_user_id and not re.fullmatch(r'[1-9][0-9]{0,19}', discord_user_id):
+            raise ValueError('Invalid Discord owner id')
         config = cls(path=path, state_dir=user_path(values['state_dir']),
                      rfb_socket=user_path(values['rfb_socket']), novnc_dir=user_path(values['novnc_dir']),
                      http_socket=user_path(values['http_socket']), public_origin=origin,
                      owner_uid=values['owner_uid'], telegram_user_id=str(values.get('telegram_user_id', '')),
                      telegram_token_env=values.get('telegram_token_env', 'TELEGRAM_BOT_TOKEN'),
+                     discord_user_id=discord_user_id,
+                     discord_token_env=values.get('discord_token_env', 'DISCORD_BOT_TOKEN'),
                      profile=values.get('profile', 'default'))
         private_directory(config.state_dir)
         return config

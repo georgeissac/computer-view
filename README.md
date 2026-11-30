@@ -2,7 +2,7 @@
 
 **Self-hosted, passwordless browser access to your existing Linux desktop.**
 
-Computer View gives an owner access to a remote desktop through noVNC and a WebSocket-to-RFB bridge. Single-use links gate access; private Telegram delivery and a Cloudflare Quick Tunnel are optional.
+Computer View gives an owner access to a remote desktop through noVNC and a WebSocket-to-RFB bridge. Single-use links gate access; private Telegram or Discord delivery and a Cloudflare Quick Tunnel are optional.
 
 [Quick start](#quick-start) · [Architecture](#architecture-and-prerequisites) · [Security](#access-model-and-limitations) · [Troubleshooting](docs/troubleshooting.md) · [Contributing](CONTRIBUTING.md)
 
@@ -15,7 +15,7 @@ Computer View gives an owner access to a remote desktop through noVNC and a WebS
 ## Native Hermes plugin — hackathon candidate
 
 The native integration lives in [`integrations/hermes-native`](integrations/hermes-native).
-It adds five Hermes tools, profile-scoped private Telegram delivery, a mobile
+It adds five Hermes tools, profile-scoped private Telegram or Discord delivery, a mobile
 watch/takeover/handback viewer, and cooperative fencing of supported Hermes screen
 tools. It is a separate implementation from the standalone application below;
 the standalone gateway still does not coordinate human and agent input.
@@ -40,7 +40,7 @@ trust databases, credentials, access links, or owner settings are shipped.
 - **Open from a browser:** noVNC connects to your existing desktop through an authenticated gateway.
 - **Share an owner-scoped link:** a short-lived, single-use capability is exchanged for a browser session. Anyone holding the link can redeem it.
 - **Choose your HTTPS route:** use your own reverse proxy or the optional Cloudflare Quick Tunnel.
-- **Deliver privately:** optionally send links to your verified private Telegram chat.
+- **Deliver privately:** optionally send links to your verified private Telegram chat, Discord DM, or both.
 
 Human and agent input are uncoordinated; do not type simultaneously. Audio is not forwarded. This repository is not evidence of a live production deployment.
 
@@ -48,7 +48,7 @@ Human and agent input are uncoordinated; do not type simultaneously. Audio is no
 
 ```mermaid
 flowchart LR
-    Owner["Owner CLI or verified private Telegram DM"] -->|Mint single-use link| Browser
+    Owner["Owner CLI or verified private Telegram or Discord DM"] -->|Mint single-use link| Browser
     Browser -->|HTTPS| Proxy["HTTPS proxy or optional Quick Tunnel"]
     Proxy -->|Private HTTP Unix socket| Gateway["Authenticated gateway / noVNC"]
     Gateway -->|Private raw RFB Unix socket| Desktop["Existing desktop"]
@@ -103,11 +103,12 @@ computer-view --config "$HOME/.config/computer-view/config.toml" serve
 computer-view --config "$HOME/.config/computer-view/config.toml" tunnel
 computer-view --config "$HOME/.config/computer-view/config.toml" --local-owner link
 computer-view --config "$HOME/.config/computer-view/config.toml" --local-owner telegram
+computer-view --config "$HOME/.config/computer-view/config.toml" --local-owner discord
 computer-view --config "$HOME/.config/computer-view/config.toml" --local-owner revoke
 computer-view --config "$HOME/.config/computer-view/config.toml" doctor
 ```
 
-The explicit config `init` example is an **alternative** to the first init, not a second initialization: `init` refuses to overwrite an existing file. `--local-owner` is required for link, telegram, and revoke from an ordinary owner shell; it cannot override a supplied messaging identity. Do not fabricate or strip `HERMES_SESSION_*` variables to bypass rejection.
+The explicit config `init` example is an **alternative** to the first init, not a second initialization: `init` refuses to overwrite an existing file. `--local-owner` is required for link, telegram, discord, and revoke from an ordinary owner shell; it cannot override a supplied messaging identity. Do not fabricate or strip `HERMES_SESSION_*` variables to bypass rejection.
 
 ## Configuration and HTTPS
 
@@ -119,7 +120,7 @@ Defaults respect `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `XDG_DATA_HOME`:
 | State, database, HTTP socket | `~/.local/state/computer-view/` |
 | Downloaded noVNC | `~/.local/share/computer-view/novnc` |
 
-`init` accepts `--state-dir`, `--novnc-dir`, `--public-origin`, `--telegram-user-id`, and `--profile`. It records the current UID; do not run init with sudo and later serve as another user. Private directories use mode 0700 and new config/state files mode 0600. Review permissions after moves or restores.
+`init` accepts `--state-dir`, `--novnc-dir`, `--public-origin`, `--telegram-user-id`, `--discord-user-id`, and `--profile`. It records the current UID; do not run init with sudo and later serve as another user. Private directories use mode 0700 and new config/state files mode 0600. Review permissions after moves or restores. Telegram-only config files that omit the Discord keys still load.
 
 For your own HTTPS proxy, initialize with `--public-origin https://desktop.example.invalid` (replace this reserved example with your origin). Forward HTTP and WebSocket traffic to the configured `http_socket`; preserve the public Host and Origin. Do not rewrite public traffic to a different hostname. TLS must be valid on the client. The gateway pins origin independently of forwarded headers. `state_dir/public-url.txt`, when present, takes precedence over `public_origin`; do not leave stale tunnel state when switching adapters. HTTPS must use an origin only: no path, credentials, query, or fragment.
 
@@ -141,6 +142,24 @@ computer-view --local-owner revoke
 ```
 
 Delivery verifies the API target and returned message are the configured private owner chat. In Hermes, inherited session UID, profile, platform, user, chat, DM type, and absence of thread routing are checked. See [the portable skill](integrations/hermes/SKILL.md); this integration is a skill, not an automatically registered slash command.
+
+## Private Discord delivery
+
+Discord delivery is optional and can be used alone or together with Telegram. Create a private DM with your bot first. Supply **your own Discord user id**, never a server, channel, or group DM id:
+
+```bash
+computer-view init --rfb-socket "$HOME/.local/state/desktop/rfb.sock" --discord-user-id "$OWNER_DISCORD_ID" --profile default
+```
+
+For an existing config, stop relevant services and add the owner-controlled TOML setting `discord_user_id`. Do not delete state to add it. The bot token is read from `DISCORD_BOT_TOKEN` by default (configurable through `discord_token_env`) and is not stored in TOML. Set it through your secret manager or a protected environment file. `.env.example` is a template and is not loaded by the CLI. Do not put the token in command arguments, shell history, or the config file.
+
+```bash
+computer-view --local-owner discord
+```
+
+`discord` opens or reuses the bot's 1:1 DM with that user (`POST /users/@me/channels`) and sends a native link button (`type` 2, `style` 5). The bearer URL is only the button target. It is not included in the message text, the command's JSON receipt, or error text. Delivery checks that Discord reports a type-1 DM whose only recipient is the configured user. In a Hermes Discord session it also checks that the session is a private DM (`chat_type=dm`) from that user id, that the session channel id is the opened DM, and that guild scope, parent channel, and thread ids are absent. Server channels, group DMs, and threads are rejected. A Telegram session cannot invoke `discord`, and a Discord session cannot invoke `telegram`.
+
+`doctor` adds a `delivery` object reporting whether `telegram_user_id` and `discord_user_id` are set. Those booleans do not by themselves fail `doctor`, and they do not prove that a token is present or that Discord accepted a DM.
 
 ## Access model and limitations
 

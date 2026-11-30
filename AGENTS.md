@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Computer View provides owner-scoped, passwordless browser access to an existing Linux desktop. It gates noVNC and a WebSocket-to-RFB bridge behind single-use links; Telegram delivery and a Cloudflare Quick Tunnel are optional. It does not provision the desktop, browser, or VNC server.
+Computer View provides owner-scoped, passwordless browser access to an existing Linux desktop. It gates noVNC and a WebSocket-to-RFB bridge behind single-use links; Telegram delivery, Discord DM delivery, and a Cloudflare Quick Tunnel are optional. It does not provision the desktop, browser, or VNC server.
 
 ## Architecture & Data Flow
 
@@ -41,7 +41,7 @@ For an actual desktop, as its configured non-root owner: `computer-view init --r
 ## Important Files
 
 - `pyproject.toml` — dependencies, Hatchling build, Ruff configuration, and `computer-view` entry point (`computer_view.cli:main`); `python -m computer_view` uses the same CLI.
-- `src/computer_view/cli.py` — command dispatch, owner authorization, link minting, and Telegram delivery.
+- `src/computer_view/cli.py` — command dispatch, owner authorization, link minting, and Telegram or Discord delivery.
 - `src/computer_view/gateway.py` — authentication, noVNC serving, and WebSocket/RFB bridge; `store.py` — SQLite links and sessions; `config.py` — XDG paths and origin validation.
 - `assets.py` — pinned, checksum-verified noVNC installation; `tunnel.py` — optional tunnel lifecycle; `browser_trust.py` — opt-in NSS CA trust helper (all under `src/computer_view/`).
 - `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, and `docs/troubleshooting.md` — operation, contribution, security boundaries, and troubleshooting.

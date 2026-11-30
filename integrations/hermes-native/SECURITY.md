@@ -4,7 +4,10 @@ Computer View is a private viewer for a dedicated Hermes virtual desktop. It is 
 
 ## Authority and transport
 
-- Native access tools authorize the fixed owner's private Telegram identity using Hermes task-local session context, not model arguments or display names.
+- Native access tools authorize the fixed owner's private Telegram identity, private Discord DM, or both, using Hermes task-local session context, not model arguments or display names.
+- Discord authorization requires platform `discord`, the configured Discord user id, chat type `dm`, a numeric DM channel id, and no thread, parent channel, or guild scope. Hermes reports guild channels and group DMs as `group` or `thread`. Those sessions are rejected before any Discord request.
+- Discord delivery reads `DISCORD_BOT_TOKEN` through `agent.secret_scope.get_secret` for the active profile. The token is not stored in `settings.json`. The plugin opens the owner's 1:1 DM (`POST https://discord.com/api/v10/users/@me/channels` with `recipient_id`) and sends a link button (`type` 2, `style` 5) to that channel. The session channel must be that DM. The tool result contains a message id only. Exception text is not returned or logged, because Discord errors and response bodies can echo the token or the bearer URL.
+- A failed Discord delivery revokes the capability minted for that attempt. Telegram delivery and its private-chat checks are unchanged for existing settings that do not mention Discord.
 - Each installation has explicit profile-scoped settings and private data. There is no public endpoint for minting access or revoking all sessions.
 - A one-time capability expires after five minutes. It is carried in the fragment, removed from the address bar before explicit redemption, and stored only as a digest locally. Anyone holding an unused capability can redeem it: never forward it.
 - Preview GET requests do not redeem capabilities. Redemption requires same-origin POST and creates a Secure, HttpOnly, SameSite=Strict host cookie with an absolute thirty-minute lifetime.

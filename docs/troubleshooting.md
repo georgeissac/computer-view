@@ -10,6 +10,7 @@ Start with `computer-view --config "$HOME/.config/computer-view/config.toml" doc
 - `rfb_socket`: the configured path is a socket; this is not an RFB handshake.
 - `http_gateway`: local HTTP socket answers the entry-page probe.
 - `https_origin`: configured/discovered origin parses; this is not a certificate or Internet reachability check.
+- `delivery`: whether `telegram_user_id` and `discord_user_id` are present. A false value does not by itself fail `doctor`. It does not check bot tokens or that a private chat exists.
 
 Start the existing desktop/RFB service separately, then `computer-view serve`, then `computer-view tunnel` (or your HTTPS proxy). Keep foreground processes alive. A Quick Tunnel URL belongs to its running invocation. Restarting it changes origin and can invalidate access; mint a fresh link afterward. The package does not deploy or provision that desktop for you.
 
@@ -21,7 +22,7 @@ The private `public-url.txt` state file overrides TOML `public_origin`. Check th
 
 ## Link, authorization, and delivery errors
 
-An ordinary shell needs `computer-view --local-owner link`, `telegram`, or `revoke`. The flag cannot override messaging identity. Do not invent, edit, or strip inherited `HERMES_SESSION_*` values to gain authorization. Check configured UID/profile and that the actual session is the verified owner's private DM, not a group or thread. Telegram also needs a token in the configured environment variable and a private chat the bot can reach. The CLI does not load `.env` automatically.
+An ordinary shell needs `computer-view --local-owner link`, `telegram`, `discord`, or `revoke`. The flag cannot override messaging identity. Do not invent, edit, or strip inherited `HERMES_SESSION_*` values to gain authorization. Check configured UID/profile and that the actual session is the verified owner's private DM, not a group, guild, server channel, or thread. Telegram needs its configured token variable and a private chat the bot can reach. Discord needs `DISCORD_BOT_TOKEN` (or `discord_token_env`) and a 1:1 DM with the configured user; server channels and group DMs are rejected. The CLI does not load `.env` automatically. Error JSON does not include bearer URLs or bot tokens.
 
 A consumed or five-minute-old link needs replacement. Revoke invalidates every outstanding link and session, not the desktop process. Avoid sharing bearer URLs, cookies, full environment dumps, or unredacted screenshots/logs. Do not post bot API URLs: they can contain tokens.
 

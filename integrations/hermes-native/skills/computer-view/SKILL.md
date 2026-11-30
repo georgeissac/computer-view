@@ -5,8 +5,9 @@ description: Use for private Computer View links and user handoff.
 
 # Computer View
 
-Use `computer_view_open` only in the configured owner's private Telegram session.
-The tool privately delivers an inline button; never ask for or print the bearer URL.
+Use `computer_view_open` only in the configured owner's private Telegram chat or private Discord DM.
+The tool privately delivers a button; never ask for or print the bearer URL. Server channels, group DMs, and threads are rejected.
+`DISCORD_BOT_TOKEN` and `TELEGRAM_BOT_TOKEN` come from the active profile's Hermes secret scope. They are not written to settings or this skill.
 `computer_view_status`, `computer_view_revoke`, and `computer_view_handoff` are private owner tools.
 Requesting handoff does not itself prove that the user holds control.
 

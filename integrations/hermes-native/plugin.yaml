@@ -8,15 +8,16 @@ provides_middleware:
   - tool_execution
 description: >-
   Private profile-scoped Computer View and user takeover. Network access:
-  api.telegram.org for verified private getChat/sendMessage delivery, configured
+  api.telegram.org for verified private getChat/sendMessage delivery, and
+  discord.com for a verified private DM channel plus a link button, configured
   HTTPS viewer origin, local loopback gateway and desktop Unix socket. Filesystem:
   this profile's plugin-data/computer-view runtime directory and explicitly
   configured read-only noVNC assets. No process starts on registration or tool
   calls; optional server/desktop process lifecycle requires explicit local operator
-  action. Uses the profile-scoped Telegram secret getter, never direct auth files.
-  Middleware fences browser_exec, computer_use and browser_vault including reads
-  only in explicitly configured in_process mode. This is cooperative dispatch
-  coordination, not a same-UID or all-process security boundary.
+  action. Uses the profile-scoped Telegram and Discord secret getter, never direct
+  auth files. Middleware fences browser_exec, computer_use and browser_vault
+  including reads only in explicitly configured in_process mode. This is cooperative
+  dispatch coordination, not a same-UID or all-process security boundary.
 provides_tools:
   - computer_view_open
   - computer_view_status

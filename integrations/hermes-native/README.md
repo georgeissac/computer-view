@@ -2,16 +2,16 @@
 
 Watch your Hermes desktop from your phone. Take control when the agent needs you. Hand it back when you are done.
 
-Computer View combines native Hermes tools, a private Telegram entry button, a mobile noVNC viewer, and a server-enforced control fence. It shares a dedicated Hermes virtual desktop—not your personal desktop by default.
+Computer View combines native Hermes tools, a private Telegram or Discord entry button, a mobile noVNC viewer, and a server-enforced control fence. It shares a dedicated Hermes virtual desktop—not your personal desktop by default.
 
 ## The workflow
 
-1. Ask Hermes for Computer View in your private Telegram chat.
+1. Ask Hermes for Computer View in your private Telegram chat or private Discord DM.
 2. Tap the single-use button and confirm opening the session.
 3. Watch without sending input.
 4. Choose **Take control**. An active supported agent action must finish before takeover is granted.
 5. Make your decision on the desktop.
-6. Choose **Hand back**, then tell Hermes to continue in Telegram. The plugin requires a fresh observation before supported screen tools can act again.
+6. Choose **Hand back**, then tell Hermes to continue in that same private chat. The plugin requires a fresh observation before supported screen tools can act again.
 7. Ask Hermes to revoke Computer View when finished. Revocation ends active viewing sessions and unused links.
 
 Closing or losing the viewer does not silently return control to the agent. If your session expires while you hold control, use explicit owner-local recovery after checking the desktop is safe to resume.
@@ -20,7 +20,7 @@ Closing or losing the viewer does not silently return control to the agent. If y
 
 - Linux with a dedicated, same-user Hermes Xvnc desktop exposing a private Unix RFB socket.
 - Hermes 0.22.6 or newer, with this plugin enabled in the relevant in-process tool workers. Earlier releases and host-isolated handoff are not claimed to work.
-- The owner's private Telegram DM. Groups and other messaging platforms are not supported in this release.
+- The owner's private Telegram DM, private Discord DM, or both. Server channels, group DMs, threads, and other messaging platforms are not supported.
 - A separately managed HTTPS reverse proxy or tunnel forwarding only to Computer View's private Unix HTTP socket. Raw RFB and browser CDP stay private.
 - RFB 3.8, security None on the owner-only upstream Unix socket, shared connections. Public authentication is provided by Computer View's expiring capabilities and session cookies.
 
@@ -51,7 +51,7 @@ hermes plugins validate /absolute/path/to/computer-view --install-deps --json
 
 The publication-specific install command and catalog entry are release gates, not invented repository URLs. See RELEASE_CHECKLIST.md.
 
-Provision explicit private settings. Replace the example values with your own Telegram ID, dedicated desktop socket, and HTTPS origin:
+Provision explicit private settings. Replace the example values with your own id, dedicated desktop socket, and HTTPS origin. `--owner-id` remains the canonical access owner. For Telegram, or for both platforms, it is your private Telegram user id. For Discord only, it is your Discord user id. Add `--discord-owner-id` when Telegram and Discord are both enabled. `--delivery` accepts `telegram` (the default), `discord`, or `both`. Existing settings files that omit `delivery` stay Telegram-only.
 
 ```sh
 DATA="$HOME/.local/share/computer-view"
@@ -72,7 +72,22 @@ Setup creates owner-only settings and state; it does not start a service, instal
 
 `serve` binds `$DATA/http.sock` with mode 0600. Configure your chosen HTTPS proxy to forward HTTP and WebSocket requests to that Unix socket and preserve the original Host. Configure its externally visible HTTPS origin exactly in settings; forwarded headers do not select it. Cloudflare Quick Tunnel hostnames are temporary and require explicit settings updates when they change. A named tunnel or stable reverse-proxy hostname avoids that operational issue. Do not expose the Hermes admin dashboard through this viewer tunnel.
 
-The standalone service intentionally does not guess bot credentials. Native Telegram delivery gets the token through Hermes's supported secret API in the calling profile.
+The standalone service intentionally does not guess bot credentials. Native delivery reads `TELEGRAM_BOT_TOKEN` or `DISCORD_BOT_TOKEN` through Hermes's profile-scoped secret API (`agent.secret_scope.get_secret`) on each call. Do not put either token in `settings.json`, the skill, or a command argument. `doctor` prints the configured delivery platforms and does not contact Telegram or Discord.
+
+Discord setup, when that platform is included:
+
+```sh
+.venv/bin/computer-view --data-dir "$DATA" setup \
+  --owner-id YOUR_PRIVATE_TELEGRAM_ID \
+  --discord-owner-id YOUR_DISCORD_USER_ID \
+  --delivery both \
+  --profile default \
+  --origin https://YOUR_VIEWER_HOST \
+  --rfb-socket /absolute/path/to/your/dedicated/rfb.sock \
+  --novnc-dir "$DATA/novnc"
+```
+
+For Discord only, pass `--owner-id YOUR_DISCORD_USER_ID --delivery discord` and omit `--discord-owner-id`. The owner must already have a private DM with the bot. `computer_view_open` then creates or reuses that DM and sends a link button. The tool result does not include the bearer URL. A guild, group DM, thread, or different user id is rejected.
 
 ### Docker browser certificate trust
 
@@ -98,7 +113,7 @@ These sensitive commands require an explicit owner-local invocation and reject m
 
 `recover` returns control only after the owner has verified that no browser command remains active; a fresh observation is still required. A failed or timed-out tool, failed observation, or crashed worker leaves an unsettled state rather than granting a possibly unsafe takeover. Do not use recovery merely to dismiss a warning.
 
-`link --local-owner` prints a fresh bearer URL for explicit local use. Treat it as a secret and never publish its output. Telegram tool delivery does not return the bearer URL to the model.
+`link --local-owner` prints a fresh bearer URL for explicit local use. Treat it as a secret and never publish its output. Telegram and Discord tool delivery do not return the bearer URL to the model.
 
 ## Development and verification
 
