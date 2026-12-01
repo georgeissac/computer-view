@@ -18,6 +18,11 @@ import time
 
 SCREEN_TOOLS = frozenset({'browser_exec', 'computer_use', 'browser_vault'})
 _OBSERVING = ContextVar('computer_view_observing', default=None)
+# A returned tool result that says the desktop action may still be running. Ordinary
+# denials, missing elements, and ok:false verdicts are settled and must not match.
+_UNSETTLED = re.compile(
+    r'timed?\s*out|timeout|may still be working|did not settle|still in flight|operation unsettled',
+    re.IGNORECASE)
 
 
 class Busy(RuntimeError):
@@ -233,9 +238,12 @@ class Controller:
                                 reason='Desktop action did not settle; owner must verify and recover')
                     self._write(data)
                     raise
-                data.update(in_flight=False, uncertain=self._failed(result, tool_name))
+                # A normal return has finished. Only an explicit timeout or "still working"
+                # payload is unsettled; approval denials and other tool errors are settled.
+                unsettled = self._explicitly_unsettled(result)
+                data.update(in_flight=False, uncertain=unsettled)
                 data['reason'] = ('Desktop action may still be active; owner must verify and recover'
-                                  if data['uncertain'] else 'Agent control')
+                                  if unsettled else 'Agent control')
                 self._write(data)
                 return result
         except Exception:
@@ -277,26 +285,42 @@ class Controller:
             return json.dumps({'error':'Computer View observation unavailable; input remains fenced.'})
 
     @staticmethod
-    def _computer_capture_data(value):
-        """Recognize computer_use's text capture, which has no success flag."""
+    def _whole(value):
+        """True for an int or an integral float. Booleans are ints and are rejected."""
+        if type(value) is bool or type(value) not in (int, float):
+            return False
+        return type(value) is int or value.is_integer()
+
+    @classmethod
+    def _computer_capture_data(cls, value):
+        """Recognize a Hermes 0.22.6 or v0.23.5 computer_use text capture.
+
+        v0.23.5 (tools/computer_use/tool.py _text_capture_payload) adds optional
+        screenshot_path, elements_file, truncated_elements, bounds_scale,
+        screen_unchanged, vision_unavailable, and per-element label_truncated.
+        Auxiliary vision may describe a downscaled image while JSON keeps backend
+        dimensions. App and window title may be omitted. Coordinates may be integral
+        floats. png_bytes may be zero when the image is carried in the envelope.
+        """
         if (value.get('mode') not in ('ax', 'som', 'vision') or
-                any(type(value.get(key)) is not int or value[key] <= 0
-                    for key in ('width', 'height')) or
+                any(not cls._whole(value.get(key)) or value[key] <= 0 for key in ('width', 'height')) or
                 not isinstance(value.get('elements'), list) or
                 not all(isinstance(element, dict) for element in value['elements']) or
-                type(value.get('total_elements')) is not int or
+                not cls._whole(value.get('total_elements')) or
                 value['total_elements'] < len(value['elements']) or
-                not all(isinstance(value.get(key), str) for key in ('app', 'window_title')) or
+                any(key in value and not isinstance(value.get(key), str)
+                    for key in ('app', 'window_title')) or
                 not isinstance(value.get('summary'), str)):
             return None
         for element in value['elements']:
-            if (type(element.get('index')) is not int or element['index'] <= 0 or
-                    not all(isinstance(element.get(key), str)
-                            for key in ('role', 'label', 'app')) or 'bounds' not in element):
+            if (not cls._whole(element.get('index')) or element['index'] <= 0 or
+                    any(key in element and not isinstance(element.get(key), str)
+                        for key in ('role', 'label', 'app')) or
+                    not isinstance(element.get('role'), str) or 'bounds' not in element):
                 return None
             bounds = element['bounds']
             if bounds is not None and (not isinstance(bounds, list) or len(bounds) != 4 or
-                    not all(type(coordinate) is int for coordinate in bounds) or
+                    not all(cls._whole(coordinate) for coordinate in bounds) or
                     bounds[2] < 0 or bounds[3] < 0):
                 return None
         lines = value['summary'].splitlines()
@@ -351,10 +375,11 @@ class Controller:
                     return None
                 if tool_name == 'computer_use':
                     meta, summary = result.get('meta'), result.get('text_summary')
+                    png_bytes = meta.get('png_bytes', 0) if isinstance(meta, dict) else None
                     if (not isinstance(meta, dict) or explicit_failure(meta) or
-                            meta.get('mode') not in ('som', 'vision') or
-                            type(meta.get('elements')) is not int or meta['elements'] < 0 or
-                            type(meta.get('png_bytes')) is not int or meta['png_bytes'] <= 0 or
+                            meta.get('mode') not in ('som', 'vision', 'ax') or
+                            not cls._whole(meta.get('elements')) or meta['elements'] < 0 or
+                            not cls._whole(png_bytes) or png_bytes < 0 or
                             not isinstance(summary, str) or
                             content[0].get('type') != 'text' or content[0].get('text') != summary):
                         return None
@@ -375,9 +400,46 @@ class Controller:
                 return None
             if tool_name == 'computer_use' and 'mode' in result:
                 return cls._computer_capture_data(result)
+            if tool_name == 'computer_use' and cls._computer_listing(result):
+                return result
+            if tool_name == 'computer_use' and result.get('ok') is True and isinstance(result.get('action'), str):
+                return result
             return result if result.get('success') is True or result.get('ok') is True else None
         except (ValueError, TypeError, KeyError):
             return None
+
+    @staticmethod
+    def _computer_listing(result):
+        """Hermes v0.23.5 list_apps / list_windows: {apps|windows, count}, no ok flag."""
+        for key in ('apps', 'windows'):
+            items = result.get(key)
+            count = result.get('count')
+            if (isinstance(items, list) and all(isinstance(item, dict) for item in items) and
+                    type(count) is int and count >= len(items)):
+                return True
+        return False
+
+    @classmethod
+    def _explicitly_unsettled(cls, result):
+        """True only when a returned payload says the desktop action may still be running."""
+        payload = result
+        if isinstance(result, str):
+            try:
+                payload = json.loads(result)
+            except ValueError:
+                return _UNSETTLED.search(result) is not None
+        if not isinstance(payload, dict):
+            return False
+        for key in ('error', 'message', 'status', 'reason', 'output', 'code'):
+            value = payload.get(key)
+            if isinstance(value, str) and _UNSETTLED.search(value):
+                return True
+        if any(payload.get(key) is True for key in ('unsettled', 'timed_out', 'in_flight')):
+            return True
+        summary = payload.get('text_summary')
+        if isinstance(summary, str) and summary[:1] in '{[':
+            return cls._explicitly_unsettled(summary)
+        return False
 
     @classmethod
     def _failed(cls, result, tool_name='browser_exec'):

@@ -139,11 +139,16 @@ def test_computer_capture_contract_never_satisfies_browser_observation(tmp_path,
     if operation == 'observe':
         c.observe(capture)
         assert c.status()['needs_observation']
+        assert c.status()['uncertain']
     else:
         c.recover()
-        c.observe(lambda: capture_fixture(tmp_path / 'browser.png'))
+        with c._lock():
+            data = c._read()
+            data.update(needs_observation=False, uncertain=False, in_flight=False)
+            c._write(data)
         c.execute('browser_exec', {}, lambda args: capture())
-    assert c.status()['uncertain']
+        assert not c.status()['uncertain'] and not c.status()['in_flight']
+        assert c.execute('browser_exec', {}, lambda args: '{"success":true,"ok":true}')
 
 
 @pytest.mark.parametrize('native', [False, True])
@@ -157,7 +162,9 @@ def test_computer_capture_outer_failure_is_never_hidden(tmp_path, native, outer)
     if not native: result = json.loads(result)
     result.update(outer)
     assert c.execute('computer_use', {}, lambda args: result) is result
-    assert c.status()['uncertain']
+    assert Controller._result_data(result, 'computer_use') is None
+    assert not c.status()['uncertain'] and not c.status()['in_flight']
+    assert c.takeover('human')['mine']
 
 
 @pytest.mark.parametrize('change', [
@@ -167,13 +174,14 @@ def test_computer_capture_outer_failure_is_never_hidden(tmp_path, native, outer)
     {'summary': 'capture mode=ax 8x8garbage\n0 interactable element(s):'},
     {'_multimodal': False, 'ok': True},
 ])
-def test_malformed_computer_text_capture_is_uncertain(tmp_path, change):
+def test_malformed_computer_text_capture_is_not_a_success_and_does_not_wedge(tmp_path, change):
     import json
     from computer_view.control import Controller
     c = Controller(tmp_path); c.initialize()
     result = json.loads(computer_capture_fixture()); result.update(change)
     c.execute('computer_use', {}, lambda args: result)
-    assert c.status()['uncertain']
+    assert Controller._result_data(result, 'computer_use') is None
+    assert not c.status()['uncertain'] and not c.status()['in_flight']
 
 
 @pytest.mark.parametrize('change', [
@@ -184,14 +192,15 @@ def test_malformed_computer_text_capture_is_uncertain(tmp_path, change):
     {'action_result': {'ok': True, 'error': 'failed'}},
     {'action_result': {'ok': True, 'action': 'different'}},
 ])
-def test_malformed_computer_native_capture_is_uncertain(tmp_path, change):
+def test_malformed_computer_native_capture_is_not_a_success_and_does_not_wedge(tmp_path, change):
     from computer_view.control import Controller
     c = Controller(tmp_path); c.initialize()
     result = computer_capture_fixture('som', native=True,
         action={'ok': True, 'action': 'click', 'verdict': 'unverified'})
     result.update(change)
     c.execute('computer_use', {}, lambda args: result)
-    assert c.status()['uncertain']
+    assert Controller._result_data(result, 'computer_use') is None
+    assert not c.status()['uncertain'] and not c.status()['in_flight']
 
 
 @pytest.mark.parametrize('tool_name,result,failed', [
@@ -211,7 +220,8 @@ def test_source_backed_action_and_vault_results(tmp_path, tool_name, result, fai
     from computer_view.control import Controller
     c = Controller(tmp_path); c.initialize()
     assert c.execute(tool_name, {}, lambda args: result) is result
-    assert c.status()['uncertain'] is failed
+    assert (Controller._result_data(result, tool_name) is None) is failed
+    assert not c.status()['uncertain'] and not c.status()['in_flight']
 
 
 @pytest.mark.parametrize('mode', ['ax', 'som', 'vision'])
@@ -222,7 +232,8 @@ def test_computer_text_capture_after_keeps_action_transport_verdict(tmp_path, mo
     result = computer_capture_fixture(mode, action={'ok': ok, 'action': 'click',
         'verified': False, 'effect': 'unverifiable', 'verdict': 'unverified'})
     assert c.execute('computer_use', {}, lambda args: result) is result
-    assert c.status()['uncertain'] is (not ok)
+    assert (Controller._result_data(result, 'computer_use') is None) is (not ok)
+    assert not c.status()['uncertain'] and not c.status()['in_flight']
 
 
 @pytest.mark.parametrize('marker', [
@@ -252,7 +263,8 @@ def test_computer_capture_rejects_malformed_element_records(tmp_path, element):
     result.update(elements=[element], total_elements=1,
                   summary='capture mode=ax 8x8\n1 interactable element(s):')
     c.execute('computer_use', {}, lambda args: result)
-    assert c.status()['uncertain']
+    assert Controller._result_data(result, 'computer_use') is None
+    assert not c.status()['uncertain']
 
 
 @pytest.mark.parametrize('bounds', [None, [-10, 0, 40, 20], [0, 0, 0, 0]])
@@ -283,7 +295,8 @@ def test_computer_capture_rejects_invalid_source_element_fields(tmp_path, change
     result.update(elements=[element], total_elements=1,
         summary='capture mode=ax 8x8\n1 interactable element(s):')
     c.execute('computer_use', {}, lambda args: result)
-    assert c.status()['uncertain']
+    assert Controller._result_data(result, 'computer_use') is None
+    assert not c.status()['uncertain']
 
 
 @pytest.mark.parametrize('change', [
@@ -300,7 +313,71 @@ def test_auxiliary_metadata_does_not_permit_malformed_capture(tmp_path, change):
                   vision_analysis_routed_via='auxiliary.vision')
     result.update(change)
     c.execute('computer_use', {}, lambda args: result)
-    assert c.status()['uncertain']
+    assert Controller._result_data(result, 'computer_use') is None
+    assert not c.status()['uncertain']
+
+
+def test_hermes_0235_settled_actions_do_not_wedge_and_valid_shapes_are_recognized(tmp_path):
+    import json
+    from computer_view.control import Controller
+    c = Controller(tmp_path); c.initialize()
+    key = json.dumps({'ok': True, 'action': 'key', 'message': 'key ctrl+l',
+                      'verified': False, 'effect': 'unverifiable',
+                      'verdict': {'decision': 'verify_fresh_state',
+                                  'hint': 'Transport succeeded but the effect is unproven.'}})
+    assert c.execute('computer_use', {'action': 'key'}, lambda args: key) == key
+    assert Controller._result_data(key, 'computer_use')['action'] == 'key'
+    assert not c.status()['uncertain']
+    denied = json.dumps({'error': 'denied by user', 'action': 'key'})
+    assert c.execute('computer_use', {'action': 'key'}, lambda args: denied) == denied
+    assert Controller._result_data(denied, 'computer_use') is None
+    missing = json.dumps({'error': 'drag requires from_coordinate/to_coordinate or from_element/to_element'})
+    assert c.execute('computer_use', {'action': 'drag'}, lambda args: missing) == missing
+    listing = json.dumps({'apps': [{'name': 'chromium'}], 'count': 1})
+    assert c.execute('computer_use', {'action': 'list_apps'}, lambda args: listing) == listing
+    assert Controller._result_data(listing, 'computer_use')['count'] == 1
+    windows = json.dumps({'windows': [], 'count': 0})
+    assert Controller._result_data(windows, 'computer_use')['count'] == 0
+    capture = json.loads(computer_capture_fixture('som'))
+    capture['elements'] = [{'index': 1, 'role': 'AXButton', 'label': 'Address',
+                            'bounds': [1.0, 2.0, 40.0, 20.0], 'app': 'chromium',
+                            'label_truncated': True}]
+    capture['total_elements'] = 1
+    capture['summary'] = ('capture mode=som 8x8 app=chromium\n1 interactable element(s):\n'
+                          ' (shareable screenshot saved to /tmp/explicit-fixture.png)')
+    capture['screenshot_path'] = '/tmp/explicit-fixture.png'
+    capture['bounds_scale'] = 2.0
+    capture['truncated_elements'] = 0
+    assert c.execute('computer_use', {'action': 'capture'}, lambda args: capture) is capture
+    assert Controller._result_data(capture, 'computer_use')['mode'] == 'som'
+    native = computer_capture_fixture('vision', native=True)
+    native['meta']['png_bytes'] = 0
+    assert Controller._result_data(native, 'computer_use') is not None
+    assert not c.status()['uncertain'] and not c.status()['in_flight']
+    assert c.execute('computer_use', {'action': 'key'}, lambda args: key) == key
+
+
+def test_explicit_timeout_still_blocks_until_owner_recovery(tmp_path):
+    from computer_view.control import Controller, Busy
+    c = Controller(tmp_path); c.initialize()
+    failure = '{"ok":false,"action":"click","error":"Timed out; input may still be working"}'
+    assert c.execute('computer_use', {'action': 'click'}, lambda args: failure) == failure
+    assert c.status()['uncertain'] and not c.status()['in_flight']
+    with pytest.raises(Busy):
+        c.takeover('human')
+    assert 'refused' in c.execute('computer_use', {}, lambda args: 'must-not-run')
+    c.recover()
+    assert not c.status()['uncertain']
+
+
+def test_returned_exception_text_without_timeout_stays_settled(tmp_path):
+    import json
+    from computer_view.control import Controller
+    c = Controller(tmp_path); c.initialize()
+    failure = json.dumps({'error': 'key failed: display not found', 'action': 'key'})
+    assert c.execute('computer_use', {'action': 'key'}, lambda args: failure) == failure
+    assert not c.status()['uncertain']
+    assert c.takeover('human')['mine']
 
 
 def capture_fixture(path, native=False):
@@ -342,12 +419,13 @@ def test_observe_requires_fresh_image_file_evidence(tmp_path, native, evidence):
     {'_multimodal': True, 'content': [], 'text_summary': 'malformed'},
     {'_multimodal': True, 'content': [], 'text_summary': '[]'},
     {'_multimodal': True, 'content': [], 'text_summary': '{"success":true,"error":"failed"}'}])
-def test_unknown_or_malformed_results_fail_closed(tmp_path, result):
-    from computer_view.control import Controller, Busy
+def test_settled_malformed_results_do_not_wedge_the_desktop(tmp_path, result):
+    from computer_view.control import Controller
     c = Controller(tmp_path); c.initialize()
     assert c.execute('browser_exec', {}, lambda args: result) == result
-    assert c.status()['uncertain']
-    with pytest.raises(Busy): c.takeover('v')
+    assert Controller._result_data(result, 'browser_exec') is None
+    assert not c.status()['uncertain'] and not c.status()['in_flight']
+    assert c.takeover('v')['mine']
 def native_browser_fixture(summary):
     import base64
     import json
@@ -364,7 +442,8 @@ def test_malformed_native_content_is_not_success(tmp_path, content):
     result = native_browser_fixture({'success': True, 'exit_code': 0, 'output': 'explicit fixture'})
     result['content'] = content
     assert c.execute('browser_exec', {}, lambda args: result) is result
-    assert c.status()['uncertain']
+    assert Controller._result_data(result, 'browser_exec') is None
+    assert not c.status()['uncertain'] and not c.status()['in_flight']
 
 
 def test_observation_exception_without_prior_handoff_still_requires_observation(tmp_path):
@@ -383,7 +462,7 @@ def test_native_outer_failure_cannot_be_hidden_by_success_summary(tmp_path, oute
     result = native_browser_fixture({'success': True, 'exit_code': 0, 'output': 'explicit fixture'})
     result.update(outer)
     assert c.execute('browser_exec', {}, lambda args: result) is result
-    assert c.status()['uncertain']
+    assert not c.status()['uncertain'] and not c.status()['in_flight']
 
 
 @pytest.mark.parametrize('operation', ['execute', 'observe'])
@@ -397,9 +476,12 @@ def test_native_browser_failure_is_uncertain_even_with_attached_image(tmp_path, 
     result = (c.observe(lambda: failure) if operation == 'observe' else
               c.execute('browser_exec', {}, lambda args: failure))
     assert result is failure
-    assert c.status()['uncertain']
-    if operation == 'observe': assert c.status()['needs_observation']
-    with pytest.raises(Busy): c.takeover('v')
+    if operation == 'observe':
+        assert c.status()['uncertain'] and c.status()['needs_observation']
+        with pytest.raises(Busy): c.takeover('v')
+    else:
+        assert not c.status()['uncertain'] and not c.status()['in_flight']
+        assert c.takeover('v')['mine']
 
 
 def test_takeover_blocks_agent_and_handback_requires_new_observation(tmp_path):
