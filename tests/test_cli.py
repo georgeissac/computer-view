@@ -30,6 +30,35 @@ class IdentityTests(unittest.TestCase):
             with self.subTest(partial=partial), self.assertRaises(PermissionError):
                 self.module.authorize(partial, self.owner, uid=1000, local_owner=True)
 
+    def test_empty_session_profile_is_only_the_default_gateway(self):
+        telegram = {'HERMES_SESSION_PLATFORM': 'telegram', 'HERMES_SESSION_USER_ID': '1234567',
+                    'HERMES_SESSION_CHAT_ID': '1234567', 'HERMES_SESSION_CHAT_TYPE': 'dm'}
+        discord = {'HERMES_SESSION_PLATFORM': 'discord', 'HERMES_SESSION_USER_ID': '111',
+                   'HERMES_SESSION_CHAT_ID': '222', 'HERMES_SESSION_CHAT_TYPE': 'dm'}
+        default_owner = self.owner | {'profile': 'default', 'discord_id': '111'}
+        named_owner = self.owner | {'profile': 'mira', 'discord_id': '111'}
+        for base in (telegram, discord):
+            self.module.authorize(base | {'HERMES_SESSION_PROFILE': ''}, default_owner, uid=1000)
+            self.module.authorize(base | {'HERMES_SESSION_PROFILE': 'default'}, default_owner, uid=1000)
+            self.module.authorize(base | {'HERMES_SESSION_PROFILE': 'mira'}, named_owner, uid=1000)
+            for session_profile, owner in (
+                ('other', default_owner),
+                ('', named_owner),
+                ('default', named_owner),
+            ):
+                with self.subTest(platform=base['HERMES_SESSION_PLATFORM'], session_profile=session_profile,
+                                  owner=owner['profile']):
+                    with self.assertRaises(PermissionError):
+                        self.module.authorize(base | {'HERMES_SESSION_PROFILE': session_profile}, owner, uid=1000)
+        spoofed = discord | {'HERMES_SESSION_PROFILE': '', 'HERMES_PROFILE': 'mira'}
+        with self.assertRaises(PermissionError):
+            self.module.authorize(spoofed, default_owner, uid=1000)
+        home = discord | {'HERMES_SESSION_PROFILE': '', 'HERMES_HOME': '/home/owner/.hermes/profiles/mira'}
+        with self.assertRaises(PermissionError):
+            self.module.authorize(home, default_owner, uid=1000)
+        explicit = discord | {'HERMES_SESSION_PROFILE': '', 'HERMES_PROFILE': 'default'}
+        self.module.authorize(explicit, default_owner, uid=1000)
+
     def test_telegram_delivery_disables_previews_and_uses_fixed_private_chat(self):
         link = 'https://view.example/open#token=test-only'
         payload = self.module.telegram_payload(self.owner, link)
