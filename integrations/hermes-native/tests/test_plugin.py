@@ -125,7 +125,7 @@ def test_registered_open_runs_runtime_with_supported_handler_kwargs(runtime, mon
 @pytest.mark.parametrize('change', [
     {'HERMES_SESSION_USER_ID': '999'}, {'HERMES_SESSION_CHAT_ID': '-123'},
     {'HERMES_SESSION_CHAT_TYPE': 'group'}, {'HERMES_SESSION_PROFILE': 'work'},
-    {'HERMES_SESSION_PROFILE': ''}, {'HERMES_SESSION_PLATFORM': ''},
+    {'HERMES_SESSION_PLATFORM': ''},
     {'HERMES_SESSION_THREAD_ID': '42'},
 ])
 @pytest.mark.parametrize('action', ['open', 'status', 'revoke', 'handoff', 'observe'])
@@ -483,6 +483,13 @@ def discord_runtime(tmp_path):
                          read=identity.get, secret=lambda key: 'secret-bot-token', discord=discord)
     obj.execution_mode = lambda: 'in_process'
     return obj, identity, calls, tmp_path, settings
+
+
+def test_default_gateway_empty_profile_still_delivers_discord(discord_runtime):
+    obj, identity, calls, path, settings = discord_runtime
+    identity['HERMES_SESSION_PROFILE'] = ''
+    assert json.loads(obj.call('open', {}))['status'] == 'delivered'
+    assert calls[0][1] == '/users/@me/channels'
 
 
 def test_discord_open_delivers_link_button_without_returning_bearer(discord_runtime):

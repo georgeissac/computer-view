@@ -2,6 +2,7 @@
 import os
 import re
 from collections.abc import Callable
+from pathlib import Path
 
 
 _OWNER_ID = re.compile(r'[1-9][0-9]{0,19}')
@@ -21,6 +22,33 @@ def _platforms(delivery) -> set:
     return platforms
 
 
+def profile_matches(read: Callable, profile: str) -> bool:
+    """True when this Hermes session belongs to the configured profile.
+
+    Hermes v0.23.5 binds ``HERMES_SESSION_PROFILE`` to ``""`` for the default profile
+    on a single-profile gateway, and for the multiplex gateway's default route. Named
+    profiles stamp the profile name, so a non-empty value must match exactly. The empty
+    binding is accepted only for ``profile == "default"``. ``HERMES_PROFILE`` or a
+    ``profiles/<name>`` ``HERMES_HOME`` that names another profile cannot use that
+    allowance. Multiplex itself is not a denial: a named multiplex route sets
+    ``source.profile`` rather than leaving the session profile empty.
+    """
+    session_profile = read('HERMES_SESSION_PROFILE', '') or ''
+    if session_profile == profile:
+        return True
+    if session_profile or profile != 'default':
+        return False
+    process_profile = read('HERMES_PROFILE', '') or ''
+    if process_profile and process_profile != 'default':
+        return False
+    home = read('HERMES_HOME', '') or ''
+    if home:
+        path = Path(home)
+        if path.parent.name == 'profiles' and path.name not in ('', 'default'):
+            return False
+    return True
+
+
 def authorize(read: Callable, *, owner_id: str, profile: str, owner_uid: int,
               discord_owner_id: str = '', delivery=('telegram',)) -> str:
     """Return the canonical access owner after the calling session matches a configured DM.
@@ -31,7 +59,7 @@ def authorize(read: Callable, *, owner_id: str, profile: str, owner_uid: int,
     if os.getuid() != owner_uid or not owner_id or not str(owner_id).isdigit():
         raise PermissionError('Computer View owner is not configured for this account')
     platform = read('HERMES_SESSION_PLATFORM', '')
-    if read('HERMES_SESSION_PROFILE', '') != profile:
+    if not profile_matches(read, profile):
         raise PermissionError('Computer View belongs to a different profile')
     platforms = _platforms(delivery)
     if platform == 'telegram':

@@ -16,11 +16,35 @@ from computer_view.config import Config, default_config_path, validate_origin
 from computer_view import __version__
 
 
+def _profile_matches(environment, configured):
+    """Match Hermes v0.23.5's empty default-profile binding without accepting a named profile.
+
+    A non-empty ``HERMES_SESSION_PROFILE`` must equal the configured profile. ``""`` is the
+    single-profile default gateway (and the multiplex default route) and is accepted only
+    when the configured profile is ``default``. ``HERMES_PROFILE`` or ``HERMES_HOME`` under
+    ``profiles/<name>`` fails closed so that process cannot present itself as default.
+    """
+    session_profile = environment.get('HERMES_SESSION_PROFILE', '') or ''
+    if session_profile == configured:
+        return True
+    if session_profile or configured != 'default':
+        return False
+    process_profile = environment.get('HERMES_PROFILE', '') or ''
+    if process_profile and process_profile != 'default':
+        return False
+    home = environment.get('HERMES_HOME', '') or ''
+    if home:
+        path = Path(home)
+        if path.parent.name == 'profiles' and path.name not in ('', 'default'):
+            return False
+    return True
+
+
 def authorize(environment, owner, *, uid=None, local_owner=False):
     uid = os.getuid() if uid is None else uid
     if uid != owner['unix_uid']:
         raise PermissionError('Only the Computer View owner may request access')
-    if environment.get('HERMES_SESSION_PROFILE', '') not in ('', owner.get('profile', 'default')):
+    if not _profile_matches(environment, owner.get('profile', 'default')):
         raise PermissionError('Computer View belongs to a different agent profile')
     platform = environment.get('HERMES_SESSION_PLATFORM')
     if not platform:
